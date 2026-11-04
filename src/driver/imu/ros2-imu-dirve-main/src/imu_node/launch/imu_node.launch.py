@@ -17,7 +17,9 @@ def generate_launch_description():
             #Imu_node 节点运行配置参数
             parameters=[
 				#串口设备串
-                {"UART_Port": "/dev/ttyUSB0"},
+                #{"UART_Port": "/dev/ttyUSB0"},
+                #改用 by-id 稳定路径：开机后 ttyUSB 编号会变（本机 ttyUSB0 会被 4G 模块 Quectel 占用）
+                {"UART_Port": "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A91AFTDX-if00-port0"},
 				
 				#串口波特率
                 {"UART_Baudrate": 230400},

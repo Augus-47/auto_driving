@@ -61,7 +61,8 @@ def generate_launch_description():
         name='map_server',
         namespace='',  # 添加这个必需的参数
         output='screen',
-        parameters=[{'yaml_filename': '/home/nvidia/ros2_ws/maps/map.yaml'}]
+        # parameters=[{'yaml_filename': '/home/nvidia/ros2_ws/maps/map.yaml'}]
+        parameters=[{'yaml_filename': '/home/nvidia/auto_driving/map.yaml'}]
     )
     ld.add_action(map_server_node)
     

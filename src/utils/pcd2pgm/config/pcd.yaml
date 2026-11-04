@@ -1,6 +1,9 @@
 /pcd2pgm:
   ros__parameters:
-    file_directory: /home/nvidia/ros2_ws/maps/ #pcd位置
+    # --------------------------------------
+    # file_directory: /home/nvidia/ros2_ws/maps/ #pcd位置
+    file_directory: /home/nvidia/auto_driving/ #pcd位置
+    # --------------------------------------
     file_name: map
     flag_pass_through: false
     map_resolution: 0.05

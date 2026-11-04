@@ -1,4 +1,12 @@
 <launch>
-  <node pkg="car_cmd_interface" exec="car_cmd_interface_node" name="car_cmd_interface_node" output="screen">
+  <node pkg="car_cmd_interface" exec="car_cmd_interface_node" name="vehicle_interface_node" output="screen">
+    <!-- 转向零点标定偏移量（单位：度）
+         发 0° 时前轮往左歪 → 填负数补偿
+         发 0° 时前轮往右歪 → 填正数补偿
+         例如：前轮实际左偏 2°，填 -2.0；右偏 2°，填 +2.0 -->
+    <param name="steering_offset" value="0.0"/>
+
+    <!-- 车辆轴距（单位：米），用于 /cmd_vel 的阿克曼转向换算 -->
+    <param name="wheel_base" value="0.257"/>
   </node>
 </launch>

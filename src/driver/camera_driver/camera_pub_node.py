@@ -16,7 +16,7 @@ class SimpleCameraPublisher(Node):
         self.timer = self.create_timer(timer_period, self.timer_callback)
         
         # 打开摄像头
-        self.cap = cv2.VideoCapture(1)
+        self.cap = cv2.VideoCapture(3)
         self.cv_bridge = CvBridge()
         self.frame_id = "camera_link"
         

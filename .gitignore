@@ -30,3 +30,4 @@ data/
 
 # 本机专属的 IDE 设置（不上传）
 .claude/settings.local.json
+*.bak
