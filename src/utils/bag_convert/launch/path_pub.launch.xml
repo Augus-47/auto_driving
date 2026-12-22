@@ -1,0 +1,4 @@
+<launch>
+  <node pkg="bag_convert" exec="path_pub_node" name="path_pub_node" output="screen">
+  </node>
+</launch>

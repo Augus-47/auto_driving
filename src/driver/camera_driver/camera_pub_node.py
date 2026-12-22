@@ -8,7 +8,7 @@ import time
 
 
 class SimpleCameraPublisher(Node):
-    def __init__(self, name, timer_period):
+    def __init__(self, name, timer_period, frame_id="camera_link"):
         super().__init__(name)
         
         # 创建发布器和定时器
@@ -16,9 +16,9 @@ class SimpleCameraPublisher(Node):
         self.timer = self.create_timer(timer_period, self.timer_callback)
         
         # 打开摄像头
-        self.cap = cv2.VideoCapture(3)
+        self.cap = cv2.VideoCapture(1)
         self.cv_bridge = CvBridge()
-        self.frame_id = "camera_link"
+        self.frame_id = frame_id
         
         # 设置摄像头参数
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH,1920)  #  1280    1920
@@ -85,7 +85,7 @@ class SimpleCameraPublisher(Node):
         super().destroy_node()
 
 
-def main(args=None):
+def main(args=None, frame_id="camera_link"):
     rclpy.init(args=args)
     
     # 设置频率
@@ -97,7 +97,7 @@ def main(args=None):
             print("请提供有效的频率值")
     
     timer_period = 1.0 / desired_fps
-    node = SimpleCameraPublisher("camera_publisher", timer_period)
+    node = SimpleCameraPublisher("camera_publisher", timer_period, frame_id=frame_id)
     
     try:
         rclpy.spin(node)
@@ -106,6 +106,10 @@ def main(args=None):
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+def main_front(args=None):
+    main(args=args, frame_id="camera_front")
+
 
 if __name__ == '__main__':
     main()

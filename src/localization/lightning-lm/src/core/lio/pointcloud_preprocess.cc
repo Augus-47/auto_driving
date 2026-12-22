@@ -1,5 +1,11 @@
 #include "pointcloud_preprocess.h"
 #include <execution>
+/* [新增代码-开始] 时间戳检查和 ROS 时间换算。 */
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include "wrapper/ros_utils.h"
+/* [新增代码-结束] */
 
 #include <glog/logging.h>
 
@@ -12,6 +18,9 @@ void PointCloudPreprocess::Set(LidarType lid_type, double bld, int pfilt_num) {
 }
 
 void PointCloudPreprocess::Process(const sensor_msgs::msg::PointCloud2 ::SharedPtr &msg, PointCloudType::Ptr &pcl_out) {
+    /* [新增代码-开始] 项目内部的点云头使用纳秒，统一保存扫描起点，供建图和定位共用。 */
+    cloud_out_.header.stamp = ToNanoSec(msg->header.stamp);
+    /* [新增代码-结束] */
     switch (lidar_type_) {
         case LidarType::OUST64:
             Oust64Handler(msg);
@@ -122,6 +131,14 @@ void PointCloudPreprocess::VelodyneHandler(const sensor_msgs::msg::PointCloud2::
     pcl::PointCloud<velodyne_ros::Point> pl_orig;
     pcl::fromROSMsg(*msg, pl_orig);
     int plsize = pl_orig.points.size();
+    /* [新增代码-开始] 空点云不能访问首尾点。 */
+    if (plsize == 0) {
+        cloud_out_.width = 0;
+        cloud_out_.height = 1;
+        cloud_out_.is_dense = false;
+        return;
+    }
+    /* [新增代码-结束] */
     cloud_out_.reserve(plsize);
 
     /*** These variables only works when no point timestamps given ***/
@@ -132,7 +149,30 @@ void PointCloudPreprocess::VelodyneHandler(const sensor_msgs::msg::PointCloud2::
     std::vector<float> time_last(num_scans_, 0.0);  // last offset time
     /*****************************************************************/
 
-    if (pl_orig.points[plsize - 1].time > 0) {
+    /* [旧代码-已注释] 仅检查末点无法区分绝对秒和帧内偏移。 */
+    // if (pl_orig.points[plsize - 1].time > 0) {
+    /* [新增代码-开始] 速腾 timestamp 是绝对秒，消息头可能标记扫描起点或终点。
+     * 只采用与消息头同一时钟、相差不超过 1 秒的点。按最早时刻定起点，
+     * 避免线束交错、盲区过滤和抽点改变时间基准。 */
+    constexpr double max_scan_seconds = 1.0;
+    const double header_time = ToSec(msg->header.stamp);
+    const auto is_absolute = [header_time](double t) {
+        return t > 0.0 && std::abs(t - header_time) <= max_scan_seconds;
+    };
+    double first_point_time = std::numeric_limits<double>::infinity();
+    for (const auto &pt : pl_orig.points) {
+        if (is_absolute(pt.time)) {
+            first_point_time = std::min(first_point_time, pt.time);
+        }
+    }
+    const bool absolute_point_time = std::isfinite(first_point_time);
+    if (absolute_point_time) {
+        cloud_out_.header.stamp = static_cast<uint64_t>(std::llround(first_point_time * 1e9));
+    }
+    const double last_point_time = pl_orig.points.back().time;
+    if (absolute_point_time || (std::isfinite(last_point_time) && last_point_time > 0.0 &&
+                                last_point_time * time_scale_ <= max_scan_seconds * 1000.0)) {
+        /* [新增代码-结束] */
         given_offset_time_ = true;
     } else {
         given_offset_time_ = false;
@@ -154,10 +194,28 @@ void PointCloudPreprocess::VelodyneHandler(const sensor_msgs::msg::PointCloud2::
         added_pt.y = pl_orig.points[i].y;
         added_pt.z = pl_orig.points[i].z;
         added_pt.intensity = pl_orig.points[i].intensity;
-        added_pt.time = pl_orig.points[i].time * time_scale_;  // curvature unit: ms
+        /* [旧代码-已注释] 直接缩放只适用于相对时间，不能用于绝对秒。 */
+        // added_pt.time = pl_orig.points[i].time * time_scale_;  // curvature unit: ms
+        /* [新增代码-开始] 先用双精度做差再转成毫秒。无时间戳时仍按方位角估算。 */
+        if (given_offset_time_) {
+            const double t = pl_orig.points[i].time;
+            if (absolute_point_time && !is_absolute(t)) {
+                continue;
+            }
+            added_pt.time = absolute_point_time ? (t - first_point_time) * 1000.0 : t * time_scale_;
+            if (!std::isfinite(added_pt.time) || added_pt.time < 0.0 || added_pt.time > max_scan_seconds * 1000.0) {
+                continue;
+            }
+        }
+        /* [新增代码-结束] */
 
         if (!given_offset_time_) {
             int layer = pl_orig.points[i].ring;
+            /* [新增代码-开始] 无有效点时间时，防止线号超出方位角缓存。 */
+            if (layer >= num_scans_) {
+                continue;
+            }
+            /* [新增代码-结束] */
             double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
 
             if (is_first[layer]) {

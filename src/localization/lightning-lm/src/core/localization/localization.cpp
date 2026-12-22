@@ -132,7 +132,13 @@ void Localization::ProcessLidarMsg(const sensor_msgs::msg::PointCloud2::SharedPt
     // 串行模式
     CloudPtr laser_cloud(new PointCloudType);
     preprocess_->Process(cloud, laser_cloud);
-    laser_cloud->header.stamp = cloud->header.stamp.sec * 1e9 + cloud->header.stamp.nanosec;
+    /* [旧代码-已注释] 保留预处理得到的扫描起点，不再用原始帧尾时间覆盖。 */
+    // laser_cloud->header.stamp = cloud->header.stamp.sec * 1e9 + cloud->header.stamp.nanosec;
+    /* [新增代码-开始] 不将空帧送入定位的 IMU 同步队列。 */
+    if (laser_cloud->empty()) {
+        return;
+    }
+    /* [新增代码-结束] */
 
     if (options_.online_mode_) {
         lidar_odom_proc_cloud_.AddMessage(laser_cloud);

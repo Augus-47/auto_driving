@@ -36,7 +36,7 @@
     
     # --------2026.10.19改了这里，跑了自建的地图----------------
     # map_path: "/home/nvidia/ros2_ws/maps/map.pcd"
-    map_path: "/home/nvidia/auto_driving_new/map.pcd"
+    map_path: "/home/nvidia/auto_driving/map.pcd"
     # ------------------------------------------------------
 
     set_initial_pose: false

@@ -1,0 +1,10 @@
+# 使用原厂 0x0B 标准 IMU 输出，不再从 0x0A 重复补发。
+imu_node:
+  ros__parameters:
+    UART_Port: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A91AFTDX-if00-port0
+    UART_Baudrate: 230400
+    AG041_Type: 1
+    AG041_Grange: 250.0
+    AG041_Arange: 4.0
+    570D_Grange: 4.0
+    570D_Arange: 4.0

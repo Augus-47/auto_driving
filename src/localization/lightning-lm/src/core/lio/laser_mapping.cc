@@ -1,6 +1,10 @@
 #include <pcl/common/transforms.h>
 #include <yaml-cpp/yaml.h>
 #include <fstream>
+/* [新增代码-开始] 使用非有限值标记本轮未匹配的点。 */
+#include <cmath>
+#include <limits>
+/* [新增代码-结束] */
 
 #include "common/options.h"
 #include "core/lightning_math.hpp"
@@ -63,6 +67,16 @@ bool LaserMapping::LoadParamsFromYAML(const std::string &yaml_file) {
         ivox_nearby_type = yaml["fasterlio"]["ivox_nearby_type"].as<int>();
         use_aa_ = yaml["fasterlio"]["use_aa"].as<bool>();
 
+        /* [新增代码-开始] 允许走廊建图缩短关键帧间隔，减少停车点到最后关键帧的距离。 */
+        if (options_.is_in_slam_mode_ && yaml["fasterlio"]["kf_distance"]) {
+            const double distance = yaml["fasterlio"]["kf_distance"].as<double>();
+            if (!std::isfinite(distance) || distance <= 0.0) {
+                LOG(ERROR) << "fasterlio.kf_distance must be positive and finite";
+                return false;
+            }
+            options_.kf_dis_th_ = distance;
+        }
+        /* [新增代码-结束] */
         skip_lidar_num_ = yaml["fasterlio"]["skip_lidar_num"].as<int>();
         enable_skip_lidar_ = skip_lidar_num_ > 0;
 
@@ -312,17 +326,32 @@ void LaserMapping::ProcessPointCloud2(const sensor_msgs::msg::PointCloud2::Share
     Timer::Evaluate(
         [&, this]() {
             scan_count_++;
-            double timestamp = ToSec(msg->header.stamp);
+            /* [旧代码-已注释] 速腾原始消息头可能标记扫描结束。 */
+            // double timestamp = ToSec(msg->header.stamp);
+            /* [新增代码-开始] 预处理后再检查时间，确保比较和入队都使用扫描起点。 */
+            CloudPtr cloud(new PointCloudType());
+            preprocess_->Process(msg, cloud);
+            if (cloud->empty()) {
+                LOG(WARNING) << "Empty point cloud after preprocessing, skip this scan";
+                return;
+            }
+            const double timestamp = math::ToSec(cloud->header.stamp);
+            /* [新增代码-结束] */
             if (timestamp < last_timestamp_lidar_) {
                 LOG(ERROR) << "lidar loop back, clear buffer";
                 lidar_buffer_.clear();
+                /* [新增代码-开始] 回退时同步清除时间队列和正在等待 IMU 的旧帧。 */
+                time_buffer_.clear();
+                lidar_pushed_ = false;
+                /* [新增代码-结束] */
             }
 
             LOG(INFO) << "get cloud at " << std::setprecision(14) << timestamp
                       << ", latest imu: " << last_timestamp_imu_;
 
-            CloudPtr cloud(new PointCloudType());
-            preprocess_->Process(msg, cloud);
+            /* [旧代码-已注释] 已移至时间检查之前，避免重复预处理。 */
+            // CloudPtr cloud(new PointCloudType());
+            // preprocess_->Process(msg, cloud);
 
             lidar_buffer_.push_back(cloud);
             time_buffer_.push_back(timestamp);
@@ -384,6 +413,7 @@ bool LaserMapping::SyncPackages() {
         measures_.scan_ = lidar_buffer_.front();
         measures_.lidar_begin_time_ = time_buffer_.front();
 
+        /* [旧代码-已注释] 多线雷达点的存放顺序未必严格按时间递增。
         if (measures_.scan_->points.size() <= 1) {
             LOG(WARNING) << "Too few input point cloud!";
             lidar_end_time_ = measures_.lidar_begin_time_ + lidar_mean_scantime_;
@@ -395,6 +425,20 @@ bool LaserMapping::SyncPackages() {
             lidar_mean_scantime_ +=
                 (measures_.scan_->points.back().time / double(1000) - lidar_mean_scantime_) / scan_num_;
         }
+        */
+        /* [新增代码-开始] 用保留下来的最大点时间确定扫描结束，避免少取 IMU 样本。 */
+        double scan_duration = 0.0;
+        for (const auto &point : measures_.scan_->points) {
+            scan_duration = std::max(scan_duration, point.time * 1e-3);
+        }
+        if (measures_.scan_->size() <= 1 || scan_duration < 0.5 * lidar_mean_scantime_) {
+            scan_duration = lidar_mean_scantime_;
+        } else {
+            ++scan_num_;
+            lidar_mean_scantime_ += (scan_duration - lidar_mean_scantime_) / scan_num_;
+        }
+        lidar_end_time_ = measures_.lidar_begin_time_ + scan_duration;
+        /* [新增代码-结束] */
 
         lo::lidar_time_interval = lidar_mean_scantime_;
 
@@ -508,8 +552,13 @@ void LaserMapping::ObsModel(NavState &s, ESKF::CustomObservationModel &obs) {
 
     Timer::Evaluate(
         [&, this]() {
-            auto R_wl = (s.rot_ * s.offset_R_lidar_).cast<float>();
-            auto t_wl = (s.rot_ * s.offset_t_lidar_ + s.pos_).cast<float>();
+            /* [旧代码-已注释] 避免异步计算读到已销毁的 Eigen 临时表达式。 */
+            // auto R_wl = (s.rot_ * s.offset_R_lidar_).cast<float>();
+            // auto t_wl = (s.rot_ * s.offset_t_lidar_ + s.pos_).cast<float>();
+            /* [新增代码-开始] 并行匹配前先求值，所有点共用本次迭代的变换。 */
+            const auto R_wl = (s.rot_ * s.offset_R_lidar_).cast<float>();
+            const Vec3f t_wl = (s.rot_ * s.offset_t_lidar_ + s.pos_).cast<float>();
+            /* [新增代码-结束] */
 
             std::for_each(std::execution::par_unseq, index.begin(), index.end(), [&](const size_t &i) {
                 PointType &point_body = scan_down_body_->points[i];
@@ -523,6 +572,7 @@ void LaserMapping::ObsModel(NavState &s, ESKF::CustomObservationModel &obs) {
                 auto &points_near = nearest_points_[i];
 
                 /** Find the closest surfaces in the map **/
+                /* [旧代码-已注释] 无邻点或残差过大时可能保留旧观测，且并行写 vector<bool> 有竞争。
                 // if (obs.converge_) {
                 ivox_->GetClosestPoint(point_world, points_near, fasterlio::NUM_MATCH_POINTS);
                 point_selected_surf_[i] = points_near.size() >= fasterlio::MIN_NUM_MATCH_POINTS;
@@ -542,6 +592,21 @@ void LaserMapping::ObsModel(NavState &s, ESKF::CustomObservationModel &obs) {
                         residuals_[i] = pd2;
                     }
                 }
+                */
+                /* [新增代码-开始] 每次迭代只使用本点本次有效的平面匹配。
+                 * 各线程独立写 float 残差，压缩布尔数组在并行循环结束后串行更新。 */
+                residuals_[i] = std::numeric_limits<float>::quiet_NaN();
+                points_near.clear();
+                if (!ivox_->GetClosestPoint(point_world, points_near, fasterlio::NUM_MATCH_POINTS) ||
+                    points_near.size() < fasterlio::MIN_NUM_MATCH_POINTS ||
+                    !math::esti_plane(plane_coef_[i], points_near, fasterlio::ESTI_PLANE_THRESHOLD)) {
+                    return;
+                }
+                const float distance = plane_coef_[i].head<3>().dot(point_world.getVector3fMap()) + plane_coef_[i][3];
+                if (p_body.norm() > 81 * distance * distance) {
+                    residuals_[i] = distance;
+                }
+                /* [新增代码-结束] */
             });
         },
         "    ObsModel (Lidar Match)");
@@ -551,6 +616,9 @@ void LaserMapping::ObsModel(NavState &s, ESKF::CustomObservationModel &obs) {
     corr_pts_.resize(cnt_pts);
     corr_norm_.resize(cnt_pts);
     for (int i = 0; i < cnt_pts; i++) {
+        /* [新增代码-开始] 在单线程汇总阶段生成有效点掩码。 */
+        point_selected_surf_[i] = std::isfinite(residuals_[i]);
+        /* [新增代码-结束] */
         if (point_selected_surf_[i]) {
             corr_norm_[effect_feat_num_] = plane_coef_[i];
             corr_pts_[effect_feat_num_] = scan_down_body_->points[i].getVector4fMap();

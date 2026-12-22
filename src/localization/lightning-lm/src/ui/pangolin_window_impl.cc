@@ -10,6 +10,9 @@
 namespace lightning::ui {
 
 bool PangolinWindowImpl::Init() {
+    /* [新增代码-开始] 渲染线程启动前初始化退出标志，保留短包回放结束时已发出的退出请求。 */
+    exit_flag_.store(false);
+    /* [新增代码-结束] */
     // create a window and bind its context to the main thread
     pangolin::CreateWindowAndBind(win_name_, win_width_, win_height_);
 
@@ -357,7 +360,8 @@ void PangolinWindowImpl::Render() {
     // display layout
     CreateDisplayLayout();
 
-    exit_flag_.store(false);
+    /* [旧代码-已注释] 初始化已移至 Init，避免窗口加载期间覆盖 Quit 的退出请求。 */
+    // exit_flag_.store(false);
     while (!pangolin::ShouldQuit() && !exit_flag_) {
         // Clear entire screen
         glClearColor(20.0 / 255.0, 20.0 / 255.0, 20.0 / 255.0, 1.0);
@@ -406,6 +410,14 @@ void PangolinWindowImpl::Render() {
         pangolin::FinishFrame();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+
+    /* [新增代码-开始] Plotter 析构时会释放着色器，必须在渲染线程解绑 OpenGL 上下文之前执行。 */
+    plotter_err_eval_.reset();
+    plotter_err_.reset();
+    plotter_confidence_.reset();
+    plotter_vel_baselink_.reset();
+    plotter_vel_.reset();
+    /* [新增代码-结束] */
 
     // unset the current context from the main thread
     pangolin::GetBoundWindow()->RemoveCurrent();

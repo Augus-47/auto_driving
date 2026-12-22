@@ -31,7 +31,11 @@ struct EIGEN_ALIGN16 Point {
     PCL_ADD_POINT4D
 
     float intensity;
-    float time;
+    /* [旧代码-已注释] 速腾 PointCloud2 的 timestamp 字段是 float64，不能用 float 接收。 */
+    // float time;
+    /* [新增代码-开始] 与 PointCloud2 中 timestamp 的 float64 类型保持一致。 */
+    double time;
+    /* [新增代码-结束] */
     std::uint16_t ring;
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };

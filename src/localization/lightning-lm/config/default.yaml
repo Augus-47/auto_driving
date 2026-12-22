@@ -1,4 +1,9 @@
-# 针对NCLT的配置
+# [旧代码-已注释] 针对NCLT的配置
+# [新增代码-开始] 速腾 16 线雷达与 IMU 离线建图，命令行参数可分别覆盖这两个路径。
+offline:
+  input_bag: /home/nvidia/auto_driving/mapping_bag_02  # 含 metadata.yaml 的数据包目录
+  output_dir: /home/nvidia/auto_driving/data/map_02  # 最终地图目录，请填写尚未创建的新路径
+# [新增代码-结束]
 common:
   dataset: "nclt"
   lidar_topic: "/rslidar_points"
@@ -12,15 +17,24 @@ fasterlio:
   blind: 0.3                   # 盲区，小于盲区距离的不会处理
   time_scale: 1e-3             # 兼容不同数据集的时间单位，仅对Velodyne LiDAR(lidar_type=2)生效
 
+  # [新增代码-开始] 未配置时，建图关键帧的距离阈值默认为 2 米。
+  kf_distance: 1.0  # 增加关键帧密度，缩短停车点到最后关键帧的距离。
+  # [新增代码-结束]
   skip_lidar_num: 0 # 点云的跳帧情况
   point_filter_num: 5 # 点云采样参数原来10
   max_iteration: 6 # 最大迭代次数
-  filter_size_scan: 0.1 # 对scan进行的降采样
-  filter_size_map: 0.1
-
-  ivox_grid_resolution: 0.2        # default=0.2
-  ivox_nearby_type: 18             # 6, 18, 26
-  esti_plane_threshold: 0.1        # default=0.1
+  # [旧代码-已注释] filter_size_scan: 0.1 # 对scan进行的降采样
+  # [旧代码-已注释] filter_size_map: 0.1
+  # [旧代码-已注释] ivox_grid_resolution: 0.2        # default=0.2
+  # [旧代码-已注释] ivox_nearby_type: 18             # 6, 18, 26
+  # [旧代码-已注释] esti_plane_threshold: 0.1        # default=0.1
+  # [新增代码-开始] 减少平行墙面的重复采样，扩大近邻搜索范围，限制跨墙角的错误平面。
+  filter_size_scan: 0.35
+  filter_size_map: 0.30
+  ivox_grid_resolution: 0.6
+  ivox_nearby_type: 26
+  esti_plane_threshold: 0.035
+  # [新增代码-结束]
 
   use_aa: true  # use anderson-acceleration
 
@@ -59,14 +73,23 @@ system:
   evaluation: false
   lidar_loc_skip_num: 4
   lidar_odom_skip_num: 2
-  map_path: /home/nvidia/auto_driving/data/new_map/
+  # [旧代码-已注释] map_path: /home/nvidia/auto_driving/data/new_map/
+  # [新增代码-开始] 定位用的参考地图。离线建图另用 offline.output_dir。
+  map_path: /home/nvidia/auto_driving/data/mapping_bag_02_corridor/
+  # [新增代码-结束]
   pub_tf: true
 
 loop_closing:
-  loop_kf_gap: 20       # 每隔多少个关键帧检查一次
+  # [旧代码-已注释] loop_kf_gap: 20       # 每隔多少个关键帧检查一次
+  # [新增代码-开始] 出现候选后只跳过一个关键帧，减少漏检。
+  loop_kf_gap: 1
+  # [新增代码-结束]
   min_id_interval: 20   # 被检查的关键帧ID间隔
   closest_id_th: 50     # 历史关键帧与当前帧的ID间隔
-  max_range: 30.0       # 候选帧的最大距离
+  # [旧代码-已注释] max_range: 30.0       # 候选帧的最大距离
+  # [新增代码-开始] 2 米以内启用近距离配准，前端漂移超过此半径时可能漏检。
+  max_range: 2.0
+  # [新增代码-结束]
   ndt_score_th: 1.0     # ndt位姿分值
 
 

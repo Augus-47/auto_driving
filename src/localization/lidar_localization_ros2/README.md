@@ -2,7 +2,8 @@
 
 基于 **NDT 点云配准** 的 3D 激光雷达定位 ROS 2 (Humble) 功能包。
 
-在已建好的点云地图（`.pcd`）上做**在线纯定位**（不更新地图），适用于 Ackermann 小车 + RoboSense 雷达的自动驾驶巡检平台，部署在 NVIDIA Orin。核心是 NDT scan-to-map 配准，并在其之上叠加了**里程计/IMU 预测 + 多重一致性门控状态机**，以应对走廊退化、静止漂移、误匹配回退等问题。
+在已建好的点云地图（`.pcd`）上做**在线纯定位**（不更新地图），适用于 Ackermann 小车 + RoboSense 雷达的自动驾驶
+巡检平台，部署在 NVIDIA Orin。核心是 NDT scan-to-map 配准，并在其之上叠加了**里程计/IMU 预测 + 多重一致性门控状态机**，以应对走廊退化、静止漂移、误匹配回退等问题。
 
 <img src="./images/path.png" width="640px">
 

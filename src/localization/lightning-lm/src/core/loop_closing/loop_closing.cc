@@ -172,7 +172,11 @@ void LoopClosing::ComputeForCandidate(lightning::LoopCandidate& c) {
         CloudPtr submap(new PointCloudType);
         for (int idx = -submap_idx_range; idx < submap_idx_range; idx += 4) {
             int id = idx + given_id;
-            if (id < 0 || id > all_keyframes_.size()) {
+            /* [旧代码-已注释] 下标等于长度时也越界。 */
+            // if (id < 0 || id > all_keyframes_.size()) {
+            /* [新增代码-开始] */
+            if (id < 0 || static_cast<size_t>(id) >= all_keyframes_.size()) {
+            /* [新增代码-结束] */
                 continue;
             }
 
@@ -213,6 +217,7 @@ void LoopClosing::ComputeForCandidate(lightning::LoopCandidate& c) {
 
     /// 不同分辨率下的匹配
     CloudPtr output(new PointCloudType);
+    /* [旧代码-已注释] 近距离候选也用 10 米、5 米体素，走廊结构容易被合并。
     std::vector<double> res{10.0, 5.0, 2.0, 1.0};
 
     CloudPtr rough_map1, rough_map2;
@@ -234,6 +239,53 @@ void LoopClosing::ComputeForCandidate(lightning::LoopCandidate& c) {
 
         c.ndt_score_ = ndt.getTransformationProbability();
     }
+
+    */
+    /* [新增代码-开始] 近距离回环保留墙角细节，匹配失败时用历史位置再初始化一次。
+     * 两种初值均需经过点云配准和原有分数门槛，绝不直接把初值作为回环约束。 */
+    const bool local_search = options_.max_range_ <= 2.0;
+    const std::vector<double> res = local_search ? std::vector<double>{2.0, 1.0}
+                                                 : std::vector<double>{10.0, 5.0, 2.0, 1.0};
+    const SE3 history = kf1->GetLIOPose();
+    if (local_search) {
+        // 目标子图在 LIO 坐标系下，先将优化后的相对位姿换回该坐标系。
+        Tw2 = (history * kf1->GetOptPose().inverse() * kf2->GetOptPose()).matrix().cast<float>();
+    }
+    const Mat4f prediction = Tw2;
+    auto align = [&](Mat4f& pose) -> double {
+        double score = 0.0;
+        for (const double r : res) {
+            pcl::NormalDistributionsTransform<PointType, PointType> ndt;
+            ndt.setTransformationEpsilon(0.05);
+            ndt.setStepSize(0.7);
+            ndt.setMaximumIterations(40);
+            ndt.setResolution(r);
+            ndt.setInputTarget(VoxelGrid(submap_kf1, r * 0.1));
+            ndt.setInputSource(VoxelGrid(submap_kf2, r * 0.1));
+            ndt.align(*output, pose);
+            pose = ndt.getFinalTransformation();
+            if (!pose.allFinite() || (local_search && !ndt.hasConverged())) {
+                return 0.0;
+            }
+            score = ndt.getTransformationProbability();
+        }
+        // 拒绝跳到远处相似墙面的局部解。
+        if (local_search && (pose.block<2, 1>(0, 3) - prediction.block<2, 1>(0, 3)).norm() > options_.max_range_) {
+            return 0.0;
+        }
+        return std::isfinite(score) ? score : 0.0;
+    };
+    c.ndt_score_ = align(Tw2);
+    if (local_search && c.ndt_score_ <= options_.ndt_score_th_) {
+        LOG(INFO) << "retry local NDT, first score: " << c.ndt_score_;
+        Tw2 = prediction;
+        Tw2.block<3, 1>(0, 3) = history.translation().cast<float>();
+        c.ndt_score_ = align(Tw2);
+    }
+    if (c.ndt_score_ <= options_.ndt_score_th_) {
+        return;
+    }
+    /* [新增代码-结束] */
 
     Mat4d T = Tw2.cast<double>();
     Quatd q(T.block<3, 3>(0, 0));

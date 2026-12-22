@@ -12,6 +12,13 @@
 
 #include <yaml-cpp/yaml.h>
 #include <filesystem>
+/* [新增代码-开始] 将离线保存失败反馈给调用方。 */
+#include <stdexcept>
+/* [新增代码-结束] */
+/* [新增代码-开始] 导出离线轨迹。 */
+#include <fstream>
+#include <iomanip>
+/* [新增代码-结束] */
 #include <opencv2/opencv.hpp>
 
 namespace lightning {
@@ -151,12 +158,61 @@ void SlamSystem::SaveMap(const std::string& path) {
 
     LOG(INFO) << "slam map saving to " << save_path;
 
+    /* [旧代码-已注释] 直接清空调用方指定的目录会误删旧地图或输入包。
     if (!std::filesystem::exists(save_path)) {
         std::filesystem::create_directories(save_path);
     } else {
         std::filesystem::remove_all(save_path);
         std::filesystem::create_directories(save_path);
     }
+    */
+    /* [新增代码-开始] 离线建图只写新目录，在保存时再次检查，在线服务沿用原流程。 */
+    if (!options_.online_mode_) {
+        if (lio_->GetAllKeyframes().empty()) {
+            throw std::runtime_error("未生成关键帧，请检查 bag 和传感器话题");
+        }
+        if (!std::filesystem::create_directories(save_path)) {
+            throw std::runtime_error("地图输出目录已存在，请换一个新目录 " + save_path);
+        }
+    } else {
+        if (std::filesystem::exists(save_path)) {
+            std::filesystem::remove_all(save_path);
+        }
+        std::filesystem::create_directories(save_path);
+    }
+    /* [新增代码-结束] */
+
+    /* [新增代码-开始] 离线保存时分别记录前端和回环优化后的轨迹。位置单位米，航向单位弧度。 */
+    if (!options_.online_mode_) {
+        const auto keyframes = lio_->GetAllKeyframes();
+        std::ofstream csv(std::filesystem::path(save_path) / "poses.csv");
+        if (!csv) {
+            LOG(WARNING) << "Cannot write poses.csv in " << save_path;
+        } else if (!keyframes.empty()) {
+            csv << "id,t,x,y,z,yaw,opt_x,opt_y,opt_z,opt_yaw\n" << std::setprecision(17);
+            auto write_pose = [&csv](long id, double time, const SE3& raw, const SE3& opt) {
+                csv << id << ',' << time;
+                for (const auto& pose : {raw, opt}) {
+                    const auto& t = pose.translation();
+                    csv << ',' << t.x() << ',' << t.y() << ',' << t.z() << ',' << pose.so3().angleZ();
+                }
+                csv << '\n';
+            };
+            for (const auto& kf : keyframes) {
+                write_pose(kf->GetID(), kf->GetState().timestamp_, kf->GetLIOPose(), kf->GetOptPose());
+            }
+            // -1 表示末帧。末段沿用最后关键帧的刚体修正，不添加虚假回环约束。
+            const auto& last = keyframes.back();
+            const auto end = lio_->GetState();
+            const SE3 corrected = last->GetOptPose() * last->GetLIOPose().inverse() * end.GetPose();
+            write_pose(-1, end.timestamp_, end.GetPose(), corrected);
+            LOG(INFO) << "Final XY distance to start (m), LIO: "
+                      << (end.GetPose().translation() - keyframes.front()->GetLIOPose().translation()).head<2>().norm()
+                      << ", optimized: "
+                      << (corrected.translation() - keyframes.front()->GetOptPose().translation()).head<2>().norm();
+        }
+    }
+    /* [新增代码-结束] */
 
     // auto global_map_no_loop = lio_->GetGlobalMap(true);
     auto global_map = lio_->GetGlobalMap(!options_.with_loop_closing_);

@@ -22,6 +22,7 @@ setup(
     entry_points={
         'console_scripts': [
             'camera_pub_node = camera_pub_node:main',
+            'camera_pub_node_front = camera_pub_node:main_front',
         ],
     },
 )

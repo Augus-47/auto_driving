@@ -61,7 +61,28 @@ void G2P5::RenderFront(Keyframe::Ptr kf) {
     }
 }
 
-void G2P5::RedrawGlobalMap() { backend_redraw_flag_ = true; }
+/* [旧代码-已注释] 离线回放可能在后台重绘完成前就把旧栅格写入文件。 */
+// void G2P5::RedrawGlobalMap() { backend_redraw_flag_ = true; }
+/* [新增代码-开始] 离线回环完成后按优化位姿同步重绘，在线仍使用后台线程。 */
+void G2P5::RedrawGlobalMap() {
+    if (options_.online_mode_) {
+        backend_redraw_flag_ = true;
+        return;
+    }
+
+    // 离线模式由同一线程依次执行回环和 PushKeyframe，本帧稍后会单独加入。
+    UL lock(kf_mutex_);
+    G2P5Map::Options opt;
+    opt.resolution_ = options_.grid_map_resolution_;
+    auto rebuilt = std::make_shared<G2P5Map>(opt);
+    // 先求全部关键帧的边界，再一次性分配栅格。
+    AddKfToMap(all_keyframes_, rebuilt);
+    UL map_lock(newest_map_mutex_);
+    frontend_map_ = rebuilt;
+    newest_map_ = rebuilt;
+    LOG(INFO) << "offline grid rebuilt after loop closure, keyframes: " << all_keyframes_.size();
+}
+/* [新增代码-结束] */
 
 void G2P5::RenderBack() {
     while (!quit_flag_) {
@@ -236,7 +257,11 @@ bool G2P5::ResizeMap(const std::vector<Keyframe::Ptr> &kfs, G2P5MapPtr &map) {
         max_x = (max_x < init_max_x) ? init_max_x : max_x;
         max_y = (max_y < init_max_y) ? init_max_y : max_y;
 
-        float r = map->GetGridResolution();
+        /* [旧代码-已注释] Resize 按整块搬移旧数据，若原点只对齐单个像素，扩图会累积错位。 */
+        // float r = map->GetGridResolution();
+        /* [新增代码-开始] 地图边界对齐子网格，确保原点移动整数个块。 */
+        const float r = map->GetGridResolution() * (1 << G2P5Map::SUB_GRID_SIZE);
+        /* [新增代码-结束] */
         min_x = static_cast<int>((floor)(min_x / r)) * r;
         min_y = static_cast<int>((floor)(min_y / r)) * r;
         max_x = static_cast<int>((ceil)(max_x / r)) * r;

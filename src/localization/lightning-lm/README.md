@@ -101,7 +101,7 @@ Original dataset addresses:
    - Save the map ```ros2 service call /lightning/save_map lightning/srv/SaveMap "{map_id: new_map}"```
 2. Offline mapping (traverse data, faster)
    - ```ros2 run lightning run_slam_offline --config ./config/default_nclt.yaml --input_bag [bag_file]```
-   - It will automatically save to the data/new_map directory after finishing.
+   - Without `--output_dir` or `offline.output_dir`, this example saves to `./data/new_map`. Choose a new directory for each run.
 3. Viewing the map
    - View the full map: ```pcl_viewer ./data/new_map/global.pcd```
    - The actual map is stored in blocks, global.pcd is only for displaying the result.
@@ -144,7 +144,7 @@ You can fine-tune Lightning by modifying the configuration file, turning some fe
 - `system.with_ui` Whether 3D UI is needed
 - `system.with_2dui` Whether 2D UI is needed
 - `system.with_g2p5` Whether grid map is needed
-- `system.map_path` Storage path for the map
+- `system.map_path` Map directory for online localization
 - `fasterlio.point_filter_num` Point sampling number. Increasing this results in fewer points, faster computation, but not recommended to set above 10.
 - `g2p5.esti_floor` Whether g2p5 needs to dynamically estimate ground parameters. If the LiDAR rotates horizontally and the height is constant, you can turn this option off.
 - `g2p5.grid_map_resolution` Resolution of the grid map
@@ -265,7 +265,7 @@ Ubuntu 20.04 应该也可行，未测试。
     - 保存地图 ```ros2 service call /lightning/save_map lightning/srv/SaveMap "{map_id: new_map}"```
 2. 离线建图（遍历跑数据，更快一些）
     - ```ros2 run lightning run_slam_offline --config ./config/default_nclt.yaml --input_bag 数据包```
-    - 结束后会自动保存至data/new_map目录下
+    - 该示例未设置 `--output_dir` 或 `offline.output_dir`，默认保存到 `./data/new_map`。目录已存在时请换一个新路径。
 3. 查看地图
     - 查看完整地图：```pcl_viewer ./data/new_map/global.pcd```
     - 实际地图是分块存储的，global.pcd仅用于显示结果
@@ -310,7 +310,7 @@ imu和雷达外参默认为零就好，我们对这个不敏感。
 - system.with_ui 是否需要3DUI
 - system.with_2dui 是否需要2DUI
 - system.with_g2p5 是否需要栅格地图
-- system.map_path 地图的存储路径
+- system.map_path 在线定位读取的地图目录
 - fasterlio.point_filter_num 点的采样数。调大后点数会少一些，计算更快，但不建议调到10以上。
 - g2p5.esti_floor g2p5是否需要动态估计地面参数。如果雷达水平旋转且高度不变，可以关闭此选项.
 - g2p5.grid_map_resolution 栅格地图的分辨率
@@ -333,3 +333,123 @@ imu和雷达外参默认为零就好，我们对这个不敏感。
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=gaoxiang12/lightning-lm&type=date&legend=top-left)](https://www.star-history.com/#gaoxiang12/lightning-lm&type=date&legend=top-left)
+
+<!-- [新增代码-开始] 速腾 16 线雷达与 IMU 录包 -->
+## 在小车上录制建图数据包
+
+已有的数据包 `mapping_bag_02` 可以直接用于离线建图。下面用新目录 `mapping_bag_03` 演示录包。每次录制都要换一个尚不存在的目录名。
+
+### 1. 启动雷达和 IMU
+
+打开三个终端，在**每个终端**先执行以下命令加载环境。
+
+```bash
+cd /home/nvidia/auto_driving
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+```
+
+在终端 1 启动雷达。
+
+```bash
+ros2 launch rslidar_sdk start.py
+```
+
+在终端 2 启动 IMU。录制期间保持这两个终端运行。
+
+```bash
+ros2 launch imu_node imu_node.launch.py
+```
+
+### 2. 检查两个话题是否持续发布数据
+
+在终端 3 逐条执行。每条 `ros2 topic hz` 命令显示几次 `average rate` 后，按 `Ctrl+C` 结束当前检查，再执行下一条。如果任一话题没有数据，先排查传感器和驱动。
+
+```bash
+ros2 topic list | grep -E '^/(rslidar_points|imu_msg)$'
+ros2 topic hz /rslidar_points
+ros2 topic hz /imu_msg
+```
+
+### 3. 录包命令
+
+在终端 3 同时录制 IMU 和雷达点云。下方 `-o` 指定的目录就是后续建图的 `--input_bag`。
+
+```bash
+ros2 bag record /imu_msg /rslidar_points \
+  --max-cache-size 2000000000 \
+  -o /home/nvidia/auto_driving/mapping_bag_03
+```
+
+开始录制后先让小车静止几秒，再低速行驶，尽量绕一圈回到起点。停车后在终端 3 按 `Ctrl+C`，等录制程序写完数据并退出。
+
+### 4. 核对录制结果
+
+```bash
+ros2 bag info /home/nvidia/auto_driving/mapping_bag_03
+```
+
+确认 `/imu_msg` 和 `/rslidar_points` 的 `Count` 均大于 0，且 `Duration` 覆盖了完整行程，再运行下方的建图命令一。
+<!-- [新增代码-结束] -->
+
+<!-- [新增代码-开始] 速腾 16 线雷达与 IMU 离线建图 -->
+## 在小车上直接运行离线建图
+
+命令一使用刚录制的 `mapping_bag_03`，命令二使用配置文件中的 `mapping_bag_02`。根据要读取的数据包选择一种，可在新终端中整段复制执行。
+
+### 建图命令一　在命令行指定输入包和地图目录
+
+```bash
+cd /home/nvidia/auto_driving
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+ros2 run lightning run_slam_offline \
+  --config /home/nvidia/auto_driving/src/localization/lightning-lm/config/default.yaml \
+  --input_bag /home/nvidia/auto_driving/mapping_bag_03 \
+  --output_dir /home/nvidia/auto_driving/data/map_03_run1
+```
+
+- `--input_bag` 指向包含 `metadata.yaml` 的 ROS 2 数据包目录。程序直接读取包内的 `/rslidar_points` 和 `/imu_msg`，无需启动传感器或播放 bag。
+- `--output_dir` 就是最终地图目录。上例的二维地图为 `/home/nvidia/auto_driving/data/map_03_run1/map.pgm`，三维点云为同目录下的 `global.pcd`。
+
+**请使用尚未创建的输出目录。** 程序会自动创建目录。如果目标路径已经存在，程序会停止并保留原文件。再次建图时可以把 `map_03_run1` 改为 `map_03_run2`。
+
+### 建图命令二　从 default.yaml 读取输入包和地图目录
+
+打开 [config/default.yaml](config/default.yaml)，直接修改文件开头已有的 `offline` 段。建议使用绝对路径。
+
+```yaml
+offline:
+  input_bag: /home/nvidia/auto_driving/mapping_bag_02
+  output_dir: /home/nvidia/auto_driving/data/map_02
+```
+
+保存后运行以下建图命令。修改这两个路径无需重新编译。
+
+```bash
+cd /home/nvidia/auto_driving
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+ros2 run lightning run_slam_offline \
+  --config /home/nvidia/auto_driving/src/localization/lightning-lm/config/default.yaml
+```
+
+上例的地图直接保存在 `/home/nvidia/auto_driving/data/map_02/`。命令行参数逐项优先于配置文件。例如只传 `--output_dir` 时，输入包仍取自 `offline.input_bag`。相对路径从运行命令时所在的目录计算。若旧配置中没有 `offline` 段，须传入 `--input_bag`，未指定输出目录时使用 `./data/new_map`。
+
+### 查看结果和定位
+
+程序启动时会打印实际读取的数据包和地图输出目录，保存完成后会打印“地图已保存到”。默认开启三维窗口，回放完成后自动关闭。没有图形桌面时，可将 `system.with_ui` 改为 `false`。
+
+| 输出目录中的文件 | 用途 |
+| --- | --- |
+| `map.pgm` 和 `map.yaml` | 二维栅格地图及其分辨率、原点 |
+| `global.pcd` | 三维点云地图 |
+| `index.txt` 和编号的 `.pcd` 文件 | 定位用的分块地图，需保存在同一目录 |
+| `poses.csv` | 优化前后的关键帧轨迹，最后一行记录末帧 |
+
+对绕回起点的路线，查看终端中的 `Final XY distance to start`。其中 `LIO` 和 `optimized` 分别表示优化前后的首尾水平距离，单位为米。结合 `success` 和 `loop outliers` 检查匹配是否通过、回环是否被剔除。首尾距离不能代表全程定位精度。
+
+离线建图只使用上述输出路径。后续使用新地图定位时，离线定位请给 `run_loc_offline` 传入 `--map_path`，在线定位请修改 `system.map_path`，两者都应指向含 `index.txt` 的最终地图目录。
+<!-- [新增代码-结束] -->
